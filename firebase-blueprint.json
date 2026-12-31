@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pribadi pengguna CheckSkin yang login dengan Google (menyimpan nama tampilan dan email).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "FaceScan": {
+      "title": "FaceScan",
+      "description": "Hasil pindai dan analisis kulit wajah milik pengguna (thumbnail terkompresi + objek hasil analisis).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "thumbnailDataUrl": { "type": "string", "maxLength": 180000 },
+        "userNotes": { "type": "string", "maxLength": 500 },
+        "pixelMetrics": { "type": "object" },
+        "analysis": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "createdAtIso", "thumbnailDataUrl", "analysis", "createdAt"]
+    },
+    "RoutineStep": {
+      "title": "RoutineStep",
+      "description": "Satu langkah produk skincare dalam rutinitas pagi atau malam pengguna.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "period": { "type": "string", "enum": ["morning", "evening"] },
+        "productId": { "type": "string", "maxLength": 100 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "stepLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "tintColor": { "type": "string", "maxLength": 20 },
+        "bottleStyle": { "type": "string", "enum": ["tube", "pump", "dropper", "jar", "milk"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "period", "productName", "stepLabel", "tintColor", "bottleStyle", "createdAt"]
+    },
+    "RoutineLog": {
+      "title": "RoutineLog",
+      "description": "Catatan harian ID langkah rutinitas yang sudah dicentang selesai pada tanggal tertentu.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "completedStepIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "dateKey", "completedStepIds", "updatedAt"]
+    },
+    "ChatMessageRecord": {
+      "title": "ChatMessageRecord",
+      "description": "Pesan riwayat percakapan antara pengguna dan Asisten AI CheckSkin (tanpa lampiran biner besar).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "model"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4500 },
+        "time": { "type": "string", "maxLength": 10 },
+        "hasImage": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "role", "text", "time", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Dokumen profil privat milik pengguna terautentikasi."
+    },
+    "/users/{userId}/scans/{scanId}": {
+      "schema": { "$ref": "#/entities/FaceScan" },
+      "description": "Subkoleksi riwayat pindai dan analisis kulit wajah milik pengguna."
+    },
+    "/users/{userId}/routineSteps/{stepId}": {
+      "schema": { "$ref": "#/entities/RoutineStep" },
+      "description": "Subkoleksi langkah rutinitas skincare pagi dan malam pengguna."
+    },
+    "/users/{userId}/routineLogs/{dateKey}": {
+      "schema": { "$ref": "#/entities/RoutineLog" },
+      "description": "Subkoleksi ceklis penyelesaian rutinitas per tanggal (YYYY-MM-DD)."
+    },
+    "/users/{userId}/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageRecord" },
+      "description": "Subkoleksi riwayat Chat AI CheckSkin pengguna."
+    }
+  }
+}
