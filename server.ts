@@ -476,7 +476,7 @@ Pastikan: wajah/filter/bias cahaya diperiksa, Pipi Kiri=kanan layar & Pipi Kanan
 
     const interaction = await withTransientRetry(() =>
       ai.interactions.create({
-        model: "gemini-3.5-flash-lite",
+        model: "gemini-2.5-flash",
         system_instruction: systemInstruction,
         input: inputBlocks as Parameters<typeof ai.interactions.create>[0]["input"],
         generation_config: {
@@ -657,59 +657,6 @@ function formatRealtimeTimestamp(timeZone: string): string {
   }
 }
 
-app.post("/api/live-token", async (req: Request, res: Response) => {
-  try {
-    const ai = getGeminiClient();
-    const latestScanSummary =
-      typeof req.body?.latestScanSummary === "string"
-        ? req.body.latestScanSummary.trim().slice(0, 1600)
-        : "";
-    const userName =
-      typeof req.body?.userName === "string" && req.body.userName.trim()
-        ? req.body.userName.trim().slice(0, 40)
-        : "Pengguna";
-
-    const now = Date.now();
-    const token = await ai.authTokens.create({
-      config: {
-        uses: 1,
-        expireTime: new Date(now + 30 * 60 * 1000).toISOString(),
-        newSessionExpireTime: new Date(now + 60 * 1000).toISOString(),
-        liveConnectConstraints: {
-          model: "gemini-live-2.5-flash-preview",
-          config: {
-            responseModalities: ["AUDIO"],
-            temperature: 0.7,
-            inputAudioTranscription: {},
-            outputAudioTranscription: {},
-            systemInstruction: {
-              parts: [{
-                text: `Kamu adalah Asisten AI CheckSkin untuk konsultasi edukasi skincare dalam Bahasa Indonesia. Sapa ${userName}. Jangan mengaku sebagai dokter manusia. Gunakan hasil scan berikut hanya sebagai konteks visual awal, jangan membuat diagnosis medis pasti, dan sarankan dokter kulit untuk keluhan serius. Hasil scan: ${latestScanSummary || "Belum ada hasil scan."}`,
-              }],
-            },
-          },
-        },
-        lockAdditionalFields: ["responseModalities", "temperature", "systemInstruction"],
-      },
-    });
-
-    if (!token.name) {
-      res.status(502).json({ error: "Token sesi suara belum berhasil dibuat." });
-      return;
-    }
-
-    res.json({ token: token.name });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg === "MISSING_GEMINI_API_KEY") {
-      res.status(500).json({ error: "Konfigurasi GEMINI_API_KEY belum tersedia di server." });
-      return;
-    }
-    console.error("[/api/live-token] error:", msg);
-    res.status(500).json({ error: "Sesi konsultasi suara belum dapat dimulai." });
-  }
-});
-
 app.post("/api/doctor-chat", async (req: Request, res: Response) => {
   const wantsStream = Boolean(req.body?.stream);
   try {
@@ -806,7 +753,7 @@ app.post("/api/doctor-chat", async (req: Request, res: Response) => {
       res.flushHeaders?.();
 
       const stream = await ai.interactions.create({
-        model: "gemini-3.5-flash-lite",
+        model: "gemini-2.5-flash",
         system_instruction: systemInstruction,
         input: inputSteps as Parameters<typeof ai.interactions.create>[0]["input"],
         stream: true,
@@ -832,7 +779,7 @@ app.post("/api/doctor-chat", async (req: Request, res: Response) => {
 
     const interaction = await withTransientRetry(() =>
       ai.interactions.create({
-        model: "gemini-3.5-flash-lite",
+        model: "gemini-2.5-flash",
         system_instruction: systemInstruction,
         input: inputSteps as Parameters<typeof ai.interactions.create>[0]["input"],
         store: false,
