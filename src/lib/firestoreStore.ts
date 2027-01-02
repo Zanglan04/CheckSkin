@@ -28,6 +28,23 @@ export interface UserProfileDoc {
   photoURL?: string;
 }
 
+export async function getUserProfile(uid: string): Promise<UserProfileDoc | null> {
+  const path = `users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, "users", uid));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Partial<UserProfileDoc>;
+    return {
+      ownerId: uid,
+      displayName: data.displayName || "",
+      email: data.email || "",
+      photoURL: data.photoURL,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
 function clampStr(value: string, maxLen: number): string {
   return value.trim().slice(0, maxLen);
 }

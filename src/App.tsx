@@ -26,6 +26,7 @@ import {
   deleteUserRoutineStep,
   deleteUserScan,
   ensureUserProfile,
+  getUserProfile,
   loadUserChatMessages,
   loadUserRoutines,
   loadUserScans,
@@ -34,6 +35,7 @@ import {
   saveUserScan,
   updateUserDisplayName,
 } from "./lib/firestoreStore";
+import type { UserProfileDoc } from "./lib/firestoreStore";
 import type {
   AppView,
   Article,
@@ -114,9 +116,10 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [isGuest, setIsGuest] = useState(false);
-  const [authLoading, setAuthLoading] = useState(false);
+  const [authAction, setAuthAction] = useState<"login" | "register" | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
+  const authFlowInProgressRef = useRef(false);
 
   const [view, setView] = useState<AppView>(() => {
     if (typeof window === "undefined") return "home";
@@ -155,6 +158,41 @@ export default function App() {
     window.setTimeout(() => setToast(null), 2600);
   };
 
+  const loadAccountData = async (user: User, profile: UserProfileDoc): Promise<boolean> => {
+    setAuthUser(user);
+    setIsGuest(false);
+    setDataLoading(true);
+    setAuthError(null);
+    setUserName(profile.displayName);
+    setUserEmail(profile.email);
+    setUserPhotoUrl(profile.photoURL || null);
+
+    try {
+      const [loadedScans, loadedRoutines, loadedChats] = await Promise.all([
+        loadUserScans(user.uid),
+        loadUserRoutines(user.uid),
+        loadUserChatMessages(user.uid),
+      ]);
+      setScans(loadedScans);
+      setRoutines(loadedRoutines);
+      setChatMessages(loadedChats);
+      return true;
+    } catch (err) {
+      console.error("Failed loading user data:", err);
+      setAuthUser(null);
+      setAuthError("Data akun gagal dimuat. Pastikan Firestore aktif dan rules sudah dipublikasikan.");
+      try {
+        await signOut(auth);
+      } catch (signOutError) {
+        console.error("Failed signing out after data load error:", signOutError);
+      }
+      return false;
+    } finally {
+      setDataLoading(false);
+      setAuthReady(true);
+    }
+  };
+
   // Validate Firestore connectivity once on boot
   useEffect(() => {
     testConnection().catch(() => {});
@@ -163,33 +201,33 @@ export default function App() {
   // Auth Readiness Gate
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
-      setAuthUser(user);
+      if (authFlowInProgressRef.current) return;
       if (user) {
-        setIsGuest(false);
         setDataLoading(true);
         try {
-          const profile = await ensureUserProfile(user);
-          setUserName(profile.displayName);
-          setUserEmail(profile.email);
-          setUserPhotoUrl(profile.photoURL || null);
-
-          const [loadedScans, loadedRoutines, loadedChats] = await Promise.all([
-            loadUserScans(user.uid),
-            loadUserRoutines(user.uid),
-            loadUserChatMessages(user.uid),
-          ]);
-
-          setScans(loadedScans);
-          setRoutines(loadedRoutines);
-          setChatMessages(loadedChats);
+          const profile = await getUserProfile(user.uid);
+          if (!profile) {
+            setAuthUser(null);
+            setAuthError("Akun ini belum terdaftar di CheckSkin. Pilih Daftar dengan Google terlebih dahulu.");
+            await signOut(auth);
+            return;
+          }
+          await loadAccountData(user, profile);
         } catch (err) {
-          console.error("Failed loading user data:", err);
-          showToast("Sebagian data gagal dimuat. Coba muat ulang.");
+          console.error("Failed checking user registration:", err);
+          setAuthUser(null);
+          setAuthError("Tidak dapat memeriksa pendaftaran. Pastikan Firestore Database aktif dan rules sudah dipublikasikan.");
+          try {
+            await signOut(auth);
+          } catch (signOutError) {
+            console.error("Failed signing out after registration check error:", signOutError);
+          }
         } finally {
           setDataLoading(false);
           setAuthReady(true);
         }
       } else {
+        setAuthUser(null);
         setUserEmail(null);
         setUserPhotoUrl(null);
         setAuthReady(true);
@@ -210,13 +248,54 @@ export default function App() {
     setView("home");
   };
 
-  const handleGoogleLogin = async () => {
+  const handleGoogleAuth = async (mode: "login" | "register") => {
     setAuthError(null);
-    setAuthLoading(true);
+    setAuthAction(mode);
+    authFlowInProgressRef.current = true;
     try {
-      await signInWithPopup(auth, googleProvider);
-      setIsGuest(false);
-      setView("home");
+      const credential = await signInWithPopup(auth, googleProvider);
+      const user = credential.user;
+      let profile: UserProfileDoc | null;
+
+      try {
+        profile = await getUserProfile(user.uid);
+      } catch (err) {
+        console.error("Failed checking Google account registration:", err);
+        setAuthError("Tidak dapat memeriksa pendaftaran. Pastikan Firestore Database aktif dan rules sudah dipublikasikan.");
+        await signOut(auth);
+        setAuthUser(null);
+        return;
+      }
+
+      if (mode === "login" && !profile) {
+        setAuthError("Akun Google ini belum terdaftar. Pilih Daftar dengan Google terlebih dahulu.");
+        await signOut(auth);
+        setAuthUser(null);
+        return;
+      }
+
+      if (mode === "register" && profile) {
+        setAuthError("Akun Google ini sudah terdaftar. Silakan pilih Masuk dengan Google.");
+        await signOut(auth);
+        setAuthUser(null);
+        return;
+      }
+
+      if (mode === "register") {
+        try {
+          profile = await ensureUserProfile(user);
+        } catch (err) {
+          console.error("Failed creating Google account profile:", err);
+          setAuthError("Pendaftaran gagal menyimpan profil. Pastikan Firestore aktif dan rules sudah dipublikasikan.");
+          await signOut(auth);
+          setAuthUser(null);
+          return;
+        }
+      }
+
+      if (profile && await loadAccountData(user, profile)) {
+        setView("home");
+      }
     } catch (err: unknown) {
       const code = getFirebaseAuthErrorCode(err);
       if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
@@ -225,7 +304,8 @@ export default function App() {
         setAuthError(getGoogleSignInErrorMessage(code));
       }
     } finally {
-      setAuthLoading(false);
+      authFlowInProgressRef.current = false;
+      setAuthAction(null);
     }
   };
 
@@ -499,9 +579,10 @@ export default function App() {
   if (!authUser && !isGuest) {
     return (
       <AuthGateView
-        onGoogleLogin={handleGoogleLogin}
+        onGoogleLogin={() => void handleGoogleAuth("login")}
+        onGoogleRegister={() => void handleGoogleAuth("register")}
         onContinueAsGuest={handleContinueAsGuest}
-        loading={authLoading}
+        loadingAction={authAction}
         error={authError}
       />
     );
@@ -578,8 +659,8 @@ export default function App() {
               <strong>Mode Tamu:</strong> Data tidak disimpan dan akan terhapus saat halaman dimuat ulang.
             </span>
             <button
-              onClick={handleGoogleLogin}
-              disabled={authLoading}
+              onClick={() => void handleGoogleAuth("login")}
+              disabled={authAction !== null}
               className="font-semibold text-[#D93840] hover:underline whitespace-nowrap shrink-0"
             >
               Masuk Google
@@ -674,9 +755,9 @@ export default function App() {
             userEmail={userEmail}
             userPhotoUrl={userPhotoUrl}
             onUpdateUserName={handleUpdateUserName}
-            onGoogleLogin={handleGoogleLogin}
+            onGoogleLogin={() => void handleGoogleAuth("login")}
             onLogout={handleLogout}
-            authLoading={authLoading}
+            authLoading={authAction !== null}
             scans={scans}
             onOpenScan={(record) => {
               setScanToView(record);

@@ -4,15 +4,17 @@ import { CheckSkinLogo } from "./BrandMark";
 
 interface AuthGateViewProps {
   onGoogleLogin: () => void;
+  onGoogleRegister: () => void;
   onContinueAsGuest: () => void;
-  loading: boolean;
+  loadingAction: "login" | "register" | null;
   error: string | null;
 }
 
 export function AuthGateView({
   onGoogleLogin,
+  onGoogleRegister,
   onContinueAsGuest,
-  loading,
+  loadingAction,
   error,
 }: AuthGateViewProps) {
   return (
@@ -50,7 +52,7 @@ export function AuthGateView({
                 Selamat Datang
               </h1>
               <p className="text-sm text-zinc-500 leading-relaxed">
-                Masuk dengan akun Google untuk menyimpan riwayat scan wajah, rutinitas harian, dan percakapan AI Anda secara aman di cloud.
+                Daftar untuk pengguna baru atau masuk ke akun yang sudah terdaftar dengan Google. Data Anda akan tersimpan aman di cloud.
               </p>
             </div>
 
@@ -63,7 +65,7 @@ export function AuthGateView({
             <div className="space-y-3 pt-1">
               <button
                 onClick={onGoogleLogin}
-                disabled={loading}
+                disabled={loadingAction !== null}
                 className="w-full min-h-[50px] px-5 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-3 transition-colors shadow-xs"
               >
                 <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -84,12 +86,21 @@ export function AuthGateView({
                     d="M12 23.5c3.17 0 5.84-1.05 7.78-2.85l-3.69-2.86c-1.05.71-2.4 1.13-4.09 1.13-3.07 0-5.68-2.18-6.62-5.05l-3.94 3.06C3.37 20.84 7.36 23.5 12 23.5z"
                   />
                 </svg>
-                <span>{loading ? "Menghubungkan..." : "Masuk dengan Google"}</span>
+                <span>{loadingAction === "login" ? "Menghubungkan..." : "Masuk dengan Google"}</span>
+              </button>
+
+              <button
+                onClick={onGoogleRegister}
+                disabled={loadingAction !== null}
+                className="w-full min-h-[50px] px-5 py-3 rounded-xl bg-white hover:bg-zinc-50 border border-zinc-300 disabled:opacity-60 text-zinc-900 font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
+              >
+                <UserRound className="w-4 h-4 text-zinc-600" />
+                <span>{loadingAction === "register" ? "Mendaftarkan..." : "Daftar dengan Google"}</span>
               </button>
 
               <button
                 onClick={onContinueAsGuest}
-                disabled={loading}
+                disabled={loadingAction !== null}
                 className="w-full min-h-[50px] px-5 py-3 rounded-xl bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-900 font-semibold text-sm flex items-center justify-center gap-2 transition-colors"
               >
                 <UserRound className="w-4 h-4 text-zinc-600" />
