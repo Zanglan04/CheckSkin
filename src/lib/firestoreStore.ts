@@ -297,22 +297,52 @@ export async function addUserRoutineStep(
 ): Promise<void> {
   const path = `users/${uid}/routineSteps/${step.id}`;
   try {
-    const payload: Record<string, unknown> = {
-      ownerId: uid,
-      period,
-      productName: clampStr(step.productName, 120),
-      stepLabel: clampStr(step.stepLabel, 60),
-      tintColor: clampStr(step.tintColor, 20),
-      bottleStyle: step.bottleStyle,
-      source: step.source ?? "manual",
-      createdAt: serverTimestamp(),
-    };
-    if (step.productId) payload.productId = clampStr(step.productId, 100);
-    if (step.brand) payload.brand = clampStr(step.brand, 80);
-    await setDoc(doc(db, "users", uid, "routineSteps", step.id), payload);
+    await setDoc(
+      doc(db, "users", uid, "routineSteps", step.id),
+      buildRoutineStepPayload(uid, period, step)
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
+}
+
+export async function addUserRoutineSteps(
+  uid: string,
+  additions: Array<{ period: "morning" | "evening"; step: RoutineStep }>
+): Promise<void> {
+  const path = `users/${uid}/routineSteps`;
+  try {
+    const batch = writeBatch(db);
+    additions.forEach(({ period, step }) => {
+      batch.set(
+        doc(db, "users", uid, "routineSteps", step.id),
+        buildRoutineStepPayload(uid, period, step)
+      );
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+function buildRoutineStepPayload(
+  uid: string,
+  period: "morning" | "evening",
+  step: RoutineStep
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    ownerId: uid,
+    period,
+    productName: clampStr(step.productName, 120),
+    stepLabel: clampStr(step.stepLabel, 60),
+    tintColor: clampStr(step.tintColor, 20),
+    bottleStyle: step.bottleStyle,
+    source: step.source ?? "manual",
+    createdAt: serverTimestamp(),
+  };
+  if (step.productId) payload.productId = clampStr(step.productId, 100);
+  if (step.brand) payload.brand = clampStr(step.brand, 80);
+  return payload;
 }
 
 export async function deleteUserRoutineStep(

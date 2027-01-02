@@ -22,6 +22,7 @@ import {
 } from "./lib/firebase";
 import {
   addUserRoutineStep,
+  addUserRoutineSteps,
   clearUserRoutineSteps,
   deleteUserRoutineStep,
   deleteUserScan,
@@ -620,6 +621,21 @@ export default function App() {
       return true;
     }
 
+    if (authUser) {
+      try {
+        await addUserRoutineSteps(authUser.uid, additions);
+      } catch (err) {
+        console.error("Failed saving AI-generated routine:", err);
+        const message = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+        showToast(
+          message.includes("permission-denied") || message.includes("missing or insufficient permissions")
+            ? "Firestore menolak penyimpanan. Publikasikan firestore.rules terbaru, lalu coba lagi."
+            : "Gagal menyimpan rekomendasi. Periksa koneksi lalu coba lagi."
+        );
+        return false;
+      }
+    }
+
     setRoutines((prev) =>
       prev.map((group) => {
         const newSteps = additions
@@ -629,22 +645,12 @@ export default function App() {
       })
     );
 
-    if (authUser) {
-      try {
-        await Promise.all(
-          additions.map(({ period, step }) => addUserRoutineStep(authUser.uid, period, step))
-        );
-      } catch (err) {
-        console.error("Failed saving AI-generated routine:", err);
-        showToast("Rutinitas ditambahkan sementara, tetapi gagal disimpan ke cloud.");
-        return true;
-      }
-    }
-
     const morningCount = additions.filter((addition) => addition.period === "morning").length;
     const eveningCount = additions.length - morningCount;
     showToast(
-      `Rutinitas otomatis ditambahkan: ${morningCount} langkah pagi, ${eveningCount} langkah malam.`
+      authUser
+        ? `Tersimpan: ${morningCount} langkah pagi, ${eveningCount} langkah malam.`
+        : `Ditambahkan sementara: ${morningCount} langkah pagi, ${eveningCount} langkah malam.`
     );
     return true;
   };
