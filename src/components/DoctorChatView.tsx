@@ -11,7 +11,6 @@ import {
 } from "lucide-react";
 import type { ChatMessage, ChatMessageSource, SavedScanRecord } from "../types";
 import { CheckSkinLogo } from "./BrandMark";
-import { LiveConsultationModal } from "./LiveConsultationModal";
 
 interface DoctorChatViewProps {
   userName: string;
@@ -191,7 +190,6 @@ export function DoctorChatView({
     attach?: { dataUrl: string; mimeType: string } | null;
   } | null>(null);
   const [shareScanContext, setShareScanContext] = useState(Boolean(latestScan));
-  const [liveConsultationOpen, setLiveConsultationOpen] = useState(false);
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -403,14 +401,6 @@ export function DoctorChatView({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => setLiveConsultationOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-zinc-900 text-white text-xs font-semibold hover:bg-zinc-800 transition-colors"
-            aria-label="Mulai konsultasi suara dengan kamera"
-          >
-            <Camera className="w-4 h-4" />
-            <span className="hidden sm:inline">Konsultasi Suara</span>
-          </button>
           <button
             onClick={onBack}
             className="p-2 text-zinc-400 hover:text-zinc-900 rounded-full hover:bg-zinc-100"
@@ -636,13 +626,6 @@ export function DoctorChatView({
         </p>
       </div>
 
-      {liveConsultationOpen && (
-        <LiveConsultationModal
-          latestScan={latestScan}
-          userName={userName}
-          onClose={() => setLiveConsultationOpen(false)}
-        />
-      )}
     </div>
   );
 }

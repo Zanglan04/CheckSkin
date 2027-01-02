@@ -476,7 +476,7 @@ Pastikan: wajah/filter/bias cahaya diperiksa, Pipi Kiri=kanan layar & Pipi Kanan
 
     const interaction = await withTransientRetry(() =>
       ai.interactions.create({
-        model: "gemini-2.5-flash",
+        model: "gemini-3.5-flash-lite",
         system_instruction: systemInstruction,
         input: inputBlocks as Parameters<typeof ai.interactions.create>[0]["input"],
         generation_config: {
@@ -753,7 +753,7 @@ app.post("/api/doctor-chat", async (req: Request, res: Response) => {
       res.flushHeaders?.();
 
       const stream = await ai.interactions.create({
-        model: "gemini-2.5-flash",
+        model: "gemini-3.5-flash-lite",
         system_instruction: systemInstruction,
         input: inputSteps as Parameters<typeof ai.interactions.create>[0]["input"],
         stream: true,
@@ -779,7 +779,7 @@ app.post("/api/doctor-chat", async (req: Request, res: Response) => {
 
     const interaction = await withTransientRetry(() =>
       ai.interactions.create({
-        model: "gemini-2.5-flash",
+        model: "gemini-3.5-flash-lite",
         system_instruction: systemInstruction,
         input: inputSteps as Parameters<typeof ai.interactions.create>[0]["input"],
         store: false,
