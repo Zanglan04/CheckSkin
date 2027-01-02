@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { GoogleGenAI, Modality } from "@google/genai";
-import type { LiveServerMessage, Session } from "@google/genai";
+import { GoogleGenAI, InteractionWebRTCTransport } from "@google/genai";
+import type { InteractionWebRTCConnection } from "@google/genai";
 import { Mic, MicOff, PhoneOff, X } from "lucide-react";
 import type { SavedScanRecord } from "../types";
+import { CheckSkinLogo } from "./BrandMark";
 
 interface LiveConsultationModalProps {
   latestScan: SavedScanRecord | null;
@@ -13,327 +14,257 @@ interface LiveConsultationModalProps {
 function buildScanSummary(scan: SavedScanRecord | null): string {
   if (!scan) return "Belum ada hasil scan wajah.";
   const a = scan.analysis;
-  return `Jenis kulit ${a.skinType}; tingkat area bermasalah ${a.primarySplit.bermasalahPercent}%; dominan ${a.primarySplit.dominantLabel}; skor kesehatan ${a.overallHealthScore}/100; ringkasan ${a.summary}`;
+  return `Jenis kulit ${a.skinType}; area bermasalah ${a.primarySplit.bermasalahPercent}%; dominan ${a.primarySplit.dominantLabel}; skor kesehatan ${a.overallHealthScore}/100; ringkasan ${a.summary}`;
 }
 
-function encodeBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+function getStartupError(error: unknown): string {
+  if (error instanceof DOMException && error.name === "NotAllowedError") {
+    return "Izin kamera atau mikrofon ditolak. Izinkan akses di browser lalu coba lagi.";
   }
-  return btoa(binary);
+  if (error instanceof DOMException && error.name === "NotFoundError") {
+    return "Kamera atau mikrofon tidak ditemukan pada perangkat ini.";
+  }
+  if (error instanceof DOMException && error.name === "NotReadableError") {
+    return "Kamera atau mikrofon sedang digunakan aplikasi lain atau tidak dapat diakses.";
+  }
+  return error instanceof Error ? error.message : "Gagal membuka konsultasi video.";
 }
 
 export function LiveConsultationModal({ latestScan, userName, onClose }: LiveConsultationModalProps) {
   const streamRef = useRef<MediaStream | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const processorRef = useRef<ScriptProcessorNode | null>(null);
-  const sessionRef = useRef<Session | null>(null);
-  const fallbackRecognitionRef = useRef<{ start: () => void; stop: () => void } | null>(null);
-  const fallbackStartedRef = useRef(false);
+  const sessionRef = useRef<InteractionWebRTCConnection | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const intentionalCloseRef = useRef(false);
-  const playbackQueueRef = useRef<AudioBufferSourceNode[]>([]);
-  const [status, setStatus] = useState("Meminta izin mikrofon...");
+  const [status, setStatus] = useState("Meminta izin kamera dan mikrofon...");
   const [error, setError] = useState("");
+  const [connected, setConnected] = useState(false);
   const [micEnabled, setMicEnabled] = useState(true);
   const [inputTranscript, setInputTranscript] = useState("");
   const [outputTranscript, setOutputTranscript] = useState("");
+  const scanSummary = buildScanSummary(latestScan);
 
-  const stopPlayback = () => {
-    playbackQueueRef.current.forEach((source) => {
-      try { source.stop(); } catch { /* already stopped */ }
-    });
-    playbackQueueRef.current = [];
-  };
-
-  const closeSession = () => {
+  const cleanup = () => {
     intentionalCloseRef.current = true;
-    fallbackRecognitionRef.current?.stop();
-    fallbackRecognitionRef.current = null;
-    stopPlayback();
-    sessionRef.current?.close();
+    const session = sessionRef.current;
     sessionRef.current = null;
-    processorRef.current?.disconnect();
-    processorRef.current = null;
+    if (session) {
+      void session.cancel().catch((sessionError: unknown) => {
+        console.warn("[Gemini Live] Gagal menutup sesi dengan rapi:", sessionError);
+      });
+    }
+
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
-    void audioContextRef.current?.close();
-    audioContextRef.current = null;
-  };
-
-  const playPcm16 = async (base64: string) => {
-    if (!base64) return;
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-
-    const context = audioContextRef.current;
-    if (!context) return;
-    const sampleCount = Math.floor(bytes.length / 2);
-    const buffer = context.createBuffer(1, sampleCount, 24000);
-    const channel = buffer.getChannelData(0);
-    const view = new DataView(bytes.buffer);
-    for (let i = 0; i < sampleCount; i++) {
-      channel[i] = view.getInt16(i * 2, true) / 32768;
-    }
-
-    const source = context.createBufferSource();
-    source.buffer = buffer;
-    source.connect(context.destination);
-    playbackQueueRef.current.push(source);
-    source.onended = () => {
-      playbackQueueRef.current = playbackQueueRef.current.filter((item) => item !== source);
-    };
-    source.start();
-  };
-
-  const startVoiceFallback = () => {
-    if (fallbackStartedRef.current || intentionalCloseRef.current) return;
-    fallbackStartedRef.current = true;
-
-    const speechWindow = window as unknown as {
-      SpeechRecognition?: new () => {
-        lang: string;
-        continuous: boolean;
-        interimResults: boolean;
-        start: () => void;
-        stop: () => void;
-        onresult: ((event: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
-        onerror: ((event: { error?: string }) => void) | null;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string;
-        continuous: boolean;
-        interimResults: boolean;
-        start: () => void;
-        stop: () => void;
-        onresult: ((event: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
-        onerror: ((event: { error?: string }) => void) | null;
-      };
-    };
-    const Recognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
-    if (!Recognition) {
-      setError("Browser tidak mendukung pengenalan suara. Gunakan Chrome atau Edge terbaru.");
-      setStatus("Mode suara tidak tersedia");
-      return;
-    }
-
-    const recognition = new Recognition();
-    recognition.lang = "id-ID";
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    fallbackRecognitionRef.current = recognition;
-    setStatus("Mode suara cadangan aktif - silakan bicara");
-
-    recognition.onresult = (event) => {
-      const lastIndex = event.results.length - 1;
-      const transcript = event.results[lastIndex]?.[0]?.transcript?.trim();
-      if (!transcript) return;
-      setInputTranscript(transcript);
-
-      const isFinal = Boolean((event.results[lastIndex] as unknown as { isFinal?: boolean }).isFinal);
-      if (!isFinal) return;
-
-      void (async () => {
-        try {
-          const response = await fetch("/api/doctor-chat", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              messages: [{ role: "user", text: transcript }],
-              latestScanSummary: buildScanSummary(latestScan),
-              todayRoutineSummary: "",
-              userName,
-              stream: false,
-            }),
-          });
-          const payload = await response.json().catch(() => null);
-          if (!response.ok || !payload?.reply) {
-            throw new Error(payload?.error || "Asisten belum dapat menjawab.");
-          }
-
-          setOutputTranscript(payload.reply);
-          window.speechSynthesis.cancel();
-          const utterance = new SpeechSynthesisUtterance(payload.reply);
-          utterance.lang = "id-ID";
-          utterance.rate = 1;
-          window.speechSynthesis.speak(utterance);
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "Gagal mendapatkan jawaban suara.");
-        }
-      })();
-    };
-
-    recognition.onerror = (event) => {
-      if (event.error === "no-speech") return;
-      setError("Pengenalan suara gagal. Periksa izin mikrofon browser.");
-    };
-
-    try {
-      recognition.start();
-    } catch {
-      setError("Mikrofon tidak dapat dibuka. Periksa izin browser.");
-    }
+    if (videoRef.current) videoRef.current.srcObject = null;
   };
 
   useEffect(() => {
     let cancelled = false;
+    intentionalCloseRef.current = false;
 
     const start = async () => {
       try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error("Browser ini tidak mendukung akses kamera dan mikrofon.");
+        }
+
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 1, max: 1 } },
         });
         if (cancelled) {
           stream.getTracks().forEach((track) => track.stop());
           return;
         }
         streamRef.current = stream;
-
-        const tokenRes = await fetch("/api/live-token", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            latestScanSummary: buildScanSummary(latestScan),
-            userName,
-          }),
-        });
-        const tokenPayload = await tokenRes.json().catch(() => null);
-        if (!tokenRes.ok || !tokenPayload?.token) {
-          throw new Error(tokenPayload?.error || "Sesi konsultasi suara gagal dibuat.");
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play().catch((playError: unknown) => {
+            console.warn("[Gemini Live] Preview kamera tidak dapat diputar:", playError);
+          });
         }
 
-        const ai = new GoogleGenAI({
-          apiKey: tokenPayload.token,
-          httpOptions: { apiVersion: "v1alpha" },
+        const tokenResponse = await fetch("/api/live-token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ latestScanSummary: scanSummary, userName }),
         });
+        const tokenPayload = await tokenResponse.json().catch(() => null);
+        if (!tokenResponse.ok || typeof tokenPayload?.token !== "string" || typeof tokenPayload?.interactionId !== "string") {
+          throw new Error(tokenPayload?.error || "Sesi konsultasi Live gagal dibuat.");
+        }
+        if (cancelled) return;
 
-        const session = await ai.live.connect({
-          model: "gemini-live-2.5-flash-preview",
-          config: {
-            responseModalities: [Modality.AUDIO],
-            inputAudioTranscription: {},
-            outputAudioTranscription: {},
-          },
-          callbacks: {
-            onopen: () => setStatus("Terhubung - silakan mulai bicara"),
-            onmessage: (message: LiveServerMessage) => {
-              const serverText = message.serverContent;
-              if (serverText?.inputTranscription?.text) {
-                setInputTranscript(serverText.inputTranscription.text);
-              } else if (serverText?.interimInputTranscription?.text) {
-                setInputTranscript(serverText.interimInputTranscription.text);
-              }
-              if (serverText?.outputTranscription?.text) {
-                setOutputTranscript((current) => `${current}${serverText.outputTranscription?.text || ""}`);
-              }
-              if (serverText?.interrupted) stopPlayback();
-              if (message.data) void playPcm16(message.data);
-            },
-            onerror: () => {
-              setStatus("Live tidak tersedia - menyiapkan suara cadangan");
-              startVoiceFallback();
-            },
-            onclose: () => {
-              if (!intentionalCloseRef.current) {
-                setStatus("Live terputus - menyiapkan suara cadangan");
-                startVoiceFallback();
-              }
-            },
-          },
+        const ai = new GoogleGenAI({ apiKey: tokenPayload.token, apiVersion: "v1beta" });
+        const transport = new InteractionWebRTCTransport({
+          mediaStream: stream,
+          audioElement: audioRef.current,
         });
-        sessionRef.current = session;
-
-        const audioContext = new AudioContext({ sampleRate: 16000 });
-        audioContextRef.current = audioContext;
-        await audioContext.resume();
-        const source = audioContext.createMediaStreamSource(stream);
-        const processor = audioContext.createScriptProcessor(4096, 1, 1);
-        processorRef.current = processor;
-
-        processor.onaudioprocess = (event) => {
-          if (!micEnabled) return;
-          const input = event.inputBuffer.getChannelData(0);
-          const pcm = new Int16Array(input.length);
-          for (let i = 0; i < input.length; i++) {
-            const sample = Math.max(-1, Math.min(1, input[i]));
-            pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
-          }
-          session.sendRealtimeInput({
-            media: { data: encodeBase64(new Uint8Array(pcm.buffer)), mimeType: "audio/pcm;rate=16000" },
+        const session = await ai.interactions.connect(tokenPayload.interactionId, {
+          transport,
+          api_version: "v1beta",
+        });
+        if (cancelled) {
+          void session.cancel().catch((sessionError: unknown) => {
+            console.warn("[Gemini Live] Gagal menutup sesi yang dibatalkan:", sessionError);
           });
-        };
-        source.connect(processor);
-        processor.connect(audioContext.destination);
+          return;
+        }
 
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Gagal membuka konsultasi suara.");
+        sessionRef.current = session;
+        setConnected(true);
+        setStatus("Terhubung. Silakan mulai berbicara.");
+
+        const transcriptSources = new Map<string, "user" | "model">();
+        try {
+          for await (const event of session.receive()) {
+            if (intentionalCloseRef.current) break;
+            if (event.event_type === "output.transcript.start" && event.transcript_id) {
+              const source = event.source === "user" ? "user" : "model";
+              transcriptSources.set(event.transcript_id, source);
+              if (source === "user") setInputTranscript("");
+              else setOutputTranscript("");
+            } else if (event.event_type === "output.transcript.delta" && event.text) {
+              const source = event.transcript_id
+                ? transcriptSources.get(event.transcript_id) ?? "model"
+                : "model";
+              if (source === "user") {
+                setInputTranscript((current) => `${current}${event.text}`.slice(-360));
+              } else {
+                setOutputTranscript((current) => `${current}${event.text}`.slice(-360));
+              }
+            } else if (event.event_type === "interaction.status_update") {
+              setStatus(event.status === "idle" ? "Terhubung. Silakan berbicara." : "AI sedang merespons...");
+            } else if (event.event_type === "error") {
+              console.error("[Gemini Live] Server mengirim error:", event);
+              setError("Koneksi konsultasi mengalami gangguan. Akhiri panggilan lalu coba lagi.");
+              setStatus("Koneksi terganggu");
+            }
+          }
+        } catch (receiveError) {
+          if (!intentionalCloseRef.current) {
+            console.error("[Gemini Live] Gagal menerima respons:", receiveError);
+            setError("Koneksi Live terputus. Periksa internet lalu mulai konsultasi lagi.");
+            setStatus("Koneksi terputus");
+          }
+        }
+      } catch (startupError) {
+        if (!cancelled) {
+          console.error("[Gemini Live] Gagal memulai konsultasi:", startupError);
+          setError(getStartupError(startupError));
+          setStatus("Konsultasi tidak dapat dimulai");
+          streamRef.current?.getTracks().forEach((track) => track.stop());
+          streamRef.current = null;
+          if (videoRef.current) videoRef.current.srcObject = null;
+        }
       }
     };
 
-    let frameCleanup: (() => void) | undefined;
-    void start().then((cleanup) => { frameCleanup = cleanup; });
-
+    void start();
     return () => {
       cancelled = true;
-      frameCleanup?.();
-      closeSession();
+      cleanup();
     };
-  }, [latestScan, userName]);
+  }, [scanSummary, userName]);
 
   const toggleMic = () => {
-    streamRef.current?.getAudioTracks().forEach((track) => { track.enabled = !micEnabled; });
-    setMicEnabled((current) => !current);
+    const nextEnabled = !micEnabled;
+    const changed = sessionRef.current?.transport.setAudioEnabled(nextEnabled);
+    if (changed === false) {
+      setError("Mikrofon tidak dapat diubah. Coba mulai ulang konsultasi.");
+      return;
+    }
+    setMicEnabled(nextEnabled);
   };
 
   const handleClose = () => {
-    window.speechSynthesis?.cancel();
-    closeSession();
+    cleanup();
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
-      <div className="w-full max-w-5xl h-[min(820px,calc(100vh-24px))] bg-zinc-950 rounded-3xl overflow-hidden border border-white/10 shadow-2xl flex flex-col">
-        <div className="px-4 sm:px-5 py-3 flex items-center justify-between text-white border-b border-white/10">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/80 p-3 backdrop-blur-sm sm:p-6">
+      <div className="flex h-[min(820px,calc(100vh-24px))] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-zinc-950 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-white/10 px-4 py-3 text-white sm:px-5">
           <div>
-            <p className="font-semibold">Konsultasi Suara AI</p>
+            <p className="font-semibold">Konsultasi Video AI</p>
             <p className="text-xs text-zinc-400">{status}</p>
           </div>
-          <button onClick={handleClose} className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center" aria-label="Tutup konsultasi">
-            <X className="w-4 h-4" />
+          <button
+            onClick={handleClose}
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 hover:bg-white/15"
+            aria-label="Tutup konsultasi"
+          >
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         {error ? (
-          <div className="m-4 p-4 rounded-xl border border-red-400/30 bg-red-500/10 text-red-100 text-sm">{error}</div>
+          <div role="alert" className="mx-4 mt-4 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-100">
+            {error}
+          </div>
         ) : null}
 
-        <div className="relative flex-1 min-h-0 bg-zinc-900 flex items-center justify-center">
-          <div className="w-32 h-32 sm:w-40 sm:h-40 rounded-full bg-[#F2484F]/15 border border-[#F2484F]/40 flex items-center justify-center">
-            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#F2484F] text-white flex items-center justify-center shadow-xl">
-              <Mic className="w-8 h-8 sm:w-10 sm:h-10" />
-            </div>
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 bg-zinc-900 p-3 md:grid-cols-2 md:gap-4 md:p-4">
+          <div className="relative min-h-40 overflow-hidden rounded-2xl bg-zinc-800 md:min-h-0">
+            <video
+              ref={videoRef}
+              autoPlay
+              muted
+              playsInline
+              className="h-full w-full -scale-x-100 object-cover"
+              aria-label="Pratinjau kamera Anda"
+            />
+            <span className="absolute bottom-3 left-3 rounded-full bg-black/60 px-3 py-1 text-xs text-white">
+              Kamera Anda
+            </span>
           </div>
-          <div className="absolute left-4 right-4 bottom-4 space-y-2 pointer-events-none">
-            {inputTranscript ? (
-              <div className="ml-auto max-w-[80%] rounded-2xl bg-white/90 text-zinc-900 px-4 py-2 text-sm">{inputTranscript}</div>
-            ) : null}
-            {outputTranscript ? (
-              <div className="mr-auto max-w-[80%] rounded-2xl bg-zinc-950/85 text-white px-4 py-2 text-sm">{outputTranscript}</div>
-            ) : null}
+
+          <div className="flex min-h-40 flex-col items-center justify-center rounded-2xl bg-zinc-950 px-5 py-4 text-center text-white md:min-h-0">
+            <div className="mb-4 flex h-24 w-24 items-center justify-center rounded-full border border-[#F2484F]/40 bg-[#F2484F]/15">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#F2484F] shadow-xl">
+                <CheckSkinLogo size={36} />
+              </div>
+            </div>
+            <p className="font-semibold">Asisten AI CheckSkin</p>
+            <p className="mt-1 text-xs text-zinc-400">AI merespons dengan suara; video yang tampil adalah kamera Anda.</p>
+            <div className="mt-5 max-h-28 w-full overflow-y-auto space-y-2 text-left">
+              {inputTranscript ? (
+                <p className="ml-auto max-w-[90%] rounded-2xl bg-white/10 px-3 py-2 text-sm text-zinc-200">
+                  Anda: {inputTranscript}
+                </p>
+              ) : null}
+              {outputTranscript ? (
+                <p className="mr-auto max-w-[90%] rounded-2xl bg-[#F2484F]/15 px-3 py-2 text-sm text-white">
+                  AI: {outputTranscript}
+                </p>
+              ) : null}
+            </div>
           </div>
         </div>
 
-        <div className="h-20 px-4 flex items-center justify-center gap-3 bg-zinc-950 border-t border-white/10">
-          <button onClick={toggleMic} className={`w-11 h-11 rounded-full flex items-center justify-center ${micEnabled ? "bg-white text-zinc-900" : "bg-zinc-700 text-white"}`} aria-label={micEnabled ? "Matikan mikrofon" : "Nyalakan mikrofon"}>
-            {micEnabled ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
+        <p className="border-t border-white/10 bg-zinc-950 px-4 py-2 text-center text-[11px] text-zinc-400">
+          Dengan melanjutkan, kamera dan mikrofon dikirim ke Gemini selama panggilan{latestScan ? ", termasuk ringkasan scan yang dilampirkan" : ""}. CheckSkin tidak merekam panggilan.
+        </p>
+        <div className="flex h-20 items-center justify-center gap-3 border-t border-white/10 bg-zinc-950 px-4">
+          <button
+            onClick={toggleMic}
+            disabled={!connected}
+            className={`flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-40 ${micEnabled ? "bg-white text-zinc-900" : "bg-zinc-700 text-white"}`}
+            aria-label={micEnabled ? "Matikan mikrofon" : "Nyalakan mikrofon"}
+          >
+            {micEnabled ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
           </button>
-          <button onClick={handleClose} className="w-14 h-11 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center" aria-label="Akiri panggilan">
-            <PhoneOff className="w-5 h-5" />
+          <button
+            onClick={handleClose}
+            className="flex h-11 w-14 items-center justify-center rounded-full bg-red-500 text-white hover:bg-red-600"
+            aria-label="Akhiri panggilan"
+          >
+            <PhoneOff className="h-5 w-5" />
           </button>
         </div>
+        <audio ref={audioRef} autoPlay className="sr-only" />
       </div>
     </div>
   );

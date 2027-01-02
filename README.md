@@ -2,6 +2,8 @@
 
 Aplikasi web analisis kulit wajah, rutinitas skincare, cek bahan produk, dan konsultasi AI.
 
+Konsultasi video-suara Live memerlukan izin kamera dan mikrofon; audio/video dikirim ke Gemini selama panggilan. CheckSkin tidak merekam panggilan.
+
 ## Menjalankan Lokal
 
 Prasyarat: Node.js

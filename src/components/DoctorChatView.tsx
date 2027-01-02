@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   Camera,
@@ -8,9 +8,14 @@ import {
   RotateCcw,
   Send,
   X,
+  Video,
 } from "lucide-react";
 import type { ChatMessage, ChatMessageSource, SavedScanRecord } from "../types";
 import { CheckSkinLogo } from "./BrandMark";
+
+const LiveConsultationModal = lazy(() =>
+  import("./LiveConsultationModal").then((module) => ({ default: module.LiveConsultationModal })),
+);
 
 interface DoctorChatViewProps {
   userName: string;
@@ -185,6 +190,7 @@ export function DoctorChatView({
   } | null>(null);
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [liveConsultationOpen, setLiveConsultationOpen] = useState(false);
   const [lastFailedPayload, setLastFailedPayload] = useState<{
     messages: ChatMessage[];
     attach?: { dataUrl: string; mimeType: string } | null;
@@ -401,6 +407,14 @@ export function DoctorChatView({
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setLiveConsultationOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#F2484F] px-3 py-2 text-xs font-medium text-white hover:bg-[#D93840] transition-colors"
+            aria-label="Mulai konsultasi video dengan AI"
+          >
+            <Video className="w-4 h-4" />
+            <span className="hidden sm:inline">Konsultasi video</span>
+          </button>
           <button
             onClick={onBack}
             className="p-2 text-zinc-400 hover:text-zinc-900 rounded-full hover:bg-zinc-100"
@@ -626,6 +640,21 @@ export function DoctorChatView({
         </p>
       </div>
 
+      {liveConsultationOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/80 text-sm text-white" role="status">
+              Memuat konsultasi video...
+            </div>
+          }
+        >
+          <LiveConsultationModal
+            latestScan={shareScanContext ? latestScan : null}
+            userName={userName}
+            onClose={() => setLiveConsultationOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

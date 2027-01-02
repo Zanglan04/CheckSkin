@@ -7,6 +7,7 @@ import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+import { createLiveSession, getLiveSessionError } from "./server/liveSession.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -351,6 +352,17 @@ interface IncomingImageItem {
 
 app.get("/api/health", (_req: Request, res: Response) => {
   res.json({ ok: true });
+});
+
+app.post("/api/live-token", async (req: Request, res: Response) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const credentials = await createLiveSession(req.body);
+    res.json(credentials);
+  } catch (error: unknown) {
+    const failure = getLiveSessionError(error);
+    res.status(failure.status).json({ error: failure.message });
+  }
 });
 
 app.post("/api/analyze-face", async (req: Request, res: Response) => {
