@@ -43,8 +43,7 @@ interface FaceScannerViewProps {
   initialRecord?: SavedScanRecord | null;
   onSaveScan: (record: SavedScanRecord) => void;
   onAskDoctor: (record: SavedScanRecord) => void;
-  onAddSuggestedStep: (stepName: string, keyIngredient: string, period: "morning" | "evening") => void;
-  onApplySuggestedRoutine: (routine: SkinAnalysisResult["suggestedRoutine"]) => void;
+  onApplySuggestedRoutine: (routine: SkinAnalysisResult["suggestedRoutine"]) => Promise<boolean>;
   onBack: () => void;
 }
 
@@ -153,7 +152,6 @@ export function FaceScannerView({
   initialRecord,
   onSaveScan,
   onAskDoctor,
-  onAddSuggestedStep,
   onApplySuggestedRoutine,
   onBack,
 }: FaceScannerViewProps) {
@@ -200,7 +198,9 @@ export function FaceScannerView({
   const [savedRecordId, setSavedRecordId] = useState<string | null>(initialRecord?.id || null);
   const [showSavedToast, setShowSavedToast] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [addedRoutineKeys, setAddedRoutineKeys] = useState<Set<string>>(new Set());
+  const [routineAdded, setRoutineAdded] = useState(false);
+  const [routineAdding, setRoutineAdding] = useState(false);
+  const [routineActionError, setRoutineActionError] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -300,6 +300,9 @@ export function FaceScannerView({
     if (!highConfOnly) return analysis.spotMarkers;
     return analysis.spotMarkers.filter((s) => (s.confidence ?? 80) >= 75);
   }, [analysis, highConfOnly]);
+  const hasSuggestedRoutine = Boolean(
+    analysis?.suggestedRoutine.morning.length || analysis?.suggestedRoutine.evening.length
+  );
 
   const runAnalysis = async (
     payloadPhotos: Partial<Record<AngleKey, { dataUrl: string; mimeType: string; metrics: ObjectivePixelMetrics | null }>>
@@ -315,7 +318,9 @@ export function FaceScannerView({
     setSelectedZone(null);
     setSelectedSpotIdx(null);
     setSavedRecordId(null);
-    setAddedRoutineKeys(new Set());
+    setRoutineAdded(false);
+    setRoutineAdding(false);
+    setRoutineActionError(null);
 
     const images: Array<{ angle: string; imageBase64: string; mimeType: string }> = [
       { angle: "Depan", imageBase64: front.dataUrl, mimeType: front.mimeType },
@@ -353,13 +358,6 @@ export function FaceScannerView({
 
       const result = payload.analysis as SkinAnalysisResult;
       setAnalysis(result);
-      onApplySuggestedRoutine(result.suggestedRoutine);
-      setAddedRoutineKeys(
-        new Set([
-          ...result.suggestedRoutine.morning.map((step) => `m-${step.step}`),
-          ...result.suggestedRoutine.evening.map((step) => `e-${step.step}`),
-        ])
-      );
       if (result.zoneAnalysis?.length) {
         const firstVisible = result.zoneAnalysis.find((z) => z.visible) || result.zoneAnalysis[0];
         setSelectedZone(firstVisible);
@@ -371,6 +369,20 @@ export function FaceScannerView({
       );
     } finally {
       setAnalyzing(false);
+    }
+  };
+
+  const handleAddAiRoutine = async () => {
+    if (!analysis || routineAdding || routineAdded) return;
+    setRoutineAdding(true);
+    setRoutineActionError(null);
+    try {
+      setRoutineAdded(await onApplySuggestedRoutine(analysis.suggestedRoutine));
+    } catch (err) {
+      console.error("Failed to add AI routine:", err);
+      setRoutineActionError("Rekomendasi AI gagal ditambahkan. Silakan coba lagi.");
+    } finally {
+      setRoutineAdding(false);
     }
   };
 
@@ -583,41 +595,48 @@ export function FaceScannerView({
               <h3 className="text-base font-semibold text-zinc-900">
                 Rekomendasi Rutinitas
               </h3>
-              {addedRoutineKeys.size > 0 && (
-                <p className="text-xs text-emerald-700">
-                  Rekomendasi ini otomatis ditambahkan ke halaman Rutinitas dan dapat Anda ubah.
-                </p>
-              )}
+              <div className="rounded-xl border border-[#F2484F]/20 bg-[#FFF5F5] p-3 space-y-2.5">
+                <div>
+                  <p className="text-sm font-semibold text-zinc-900">
+                    Apakah Anda ingin menambahkan rekomendasi AI ini?
+                  </p>
+                  <p className="mt-1 text-xs text-zinc-600">
+                    Langkah manual yang sudah ada tidak akan dihapus. Rekomendasi AI akan diberi label tersendiri.
+                  </p>
+                </div>
+                {routineActionError && (
+                  <p role="alert" className="text-xs text-rose-700">{routineActionError}</p>
+                )}
+                <button
+                  onClick={() => void handleAddAiRoutine()}
+                  disabled={routineAdding || routineAdded || !hasSuggestedRoutine}
+                  className={`w-full rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed ${
+                    routineAdded
+                      ? "bg-emerald-100 text-emerald-700"
+                      : "bg-[#F2484F] text-white hover:bg-[#D93840] disabled:bg-zinc-200 disabled:text-zinc-500"
+                  }`}
+                  aria-live="polite"
+                >
+                  {routineAdding
+                    ? "Menambahkan rekomendasi..."
+                    : routineAdded
+                      ? "Rekomendasi AI sudah ditambahkan"
+                      : hasSuggestedRoutine
+                        ? "Tambahkan rekomendasi AI ke Rutinitas"
+                        : "Tidak ada rekomendasi AI"}
+                </button>
+              </div>
 
               <div className="space-y-2.5">
                 <p className="text-xs font-semibold text-amber-700">Pagi Hari</p>
                 {analysis.suggestedRoutine.morning.map((s) => {
                   const key = `m-${s.step}`;
-                  const added = addedRoutineKeys.has(key);
                   return (
-                    <div
-                      key={key}
-                      className="flex items-start justify-between gap-2 text-xs bg-amber-50/60 rounded-xl p-3"
-                    >
+                    <div key={key} className="text-xs bg-amber-50/60 rounded-xl p-3">
                       <div className="space-y-0.5">
                         <p className="font-semibold text-zinc-900">{s.step}</p>
                         <p className="text-zinc-600">{s.keyIngredient}</p>
                       </div>
-                      <button
-                        onClick={() => {
-                          onAddSuggestedStep(s.step, s.keyIngredient, "morning");
-                          setAddedRoutineKeys((prev) => new Set(prev).add(key));
-                        }}
-                        disabled={added}
-                        className={`px-2.5 py-1.5 rounded-lg font-medium shrink-0 inline-flex items-center gap-1 transition-colors ${
-                          added
-                            ? "bg-emerald-100 text-emerald-700"
-                            : "bg-white border border-amber-200 text-amber-800 hover:bg-amber-100"
-                        }`}
-                      >
-                        {added ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                        <span>{added ? "Ditambah" : "Tambah"}</span>
-                      </button>
                     </div>
                   );
                 })}
@@ -627,31 +646,12 @@ export function FaceScannerView({
                 <p className="text-xs font-semibold text-violet-700">Malam Hari</p>
                 {analysis.suggestedRoutine.evening.map((s) => {
                   const key = `e-${s.step}`;
-                  const added = addedRoutineKeys.has(key);
                   return (
-                    <div
-                      key={key}
-                      className="flex items-start justify-between gap-2 text-xs bg-violet-50/60 rounded-xl p-3"
-                    >
+                    <div key={key} className="text-xs bg-violet-50/60 rounded-xl p-3">
                       <div className="space-y-0.5">
                         <p className="font-semibold text-zinc-900">{s.step}</p>
                         <p className="text-zinc-600">{s.keyIngredient}</p>
                       </div>
-                      <button
-                        onClick={() => {
-                          onAddSuggestedStep(s.step, s.keyIngredient, "evening");
-                          setAddedRoutineKeys((prev) => new Set(prev).add(key));
-                        }}
-                        disabled={added}
-                        className={`px-2.5 py-1.5 rounded-lg font-medium shrink-0 inline-flex items-center gap-1 transition-colors ${
-                          added
-                            ? "bg-emerald-100 text-emerald-700"
-                            : "bg-white border border-violet-200 text-violet-800 hover:bg-violet-100"
-                        }`}
-                      >
-                        {added ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                        <span>{added ? "Ditambah" : "Tambah"}</span>
-                      </button>
                     </div>
                   );
                 })}

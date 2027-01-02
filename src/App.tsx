@@ -500,6 +500,7 @@ export default function App() {
   ) => {
     const newStep: RoutineStep = {
       ...step,
+      source: step.source ?? "manual",
       id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       completedByDate: {},
     };
@@ -576,7 +577,13 @@ export default function App() {
 
   const handleApplySuggestedRoutine = async (
     suggestion: SkinAnalysisResult["suggestedRoutine"]
-  ) => {
+  ): Promise<boolean> => {
+    const recommendationCount = suggestion.morning.length + suggestion.evening.length;
+    if (recommendationCount === 0) {
+      showToast("AI belum memberikan rekomendasi rutinitas untuk scan ini.");
+      return false;
+    }
+
     const existingKeys = new Set<string>();
     routines.forEach((group) => {
       group.steps.forEach((step) => {
@@ -598,6 +605,7 @@ export default function App() {
           period,
           step: {
             ...stepDetails,
+            source: "ai",
             id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             completedByDate: {},
           },
@@ -609,7 +617,7 @@ export default function App() {
 
     if (additions.length === 0) {
       showToast("Rekomendasi scan ini sudah ada di rutinitas Anda.");
-      return;
+      return true;
     }
 
     setRoutines((prev) =>
@@ -629,7 +637,7 @@ export default function App() {
       } catch (err) {
         console.error("Failed saving AI-generated routine:", err);
         showToast("Rutinitas ditambahkan sementara, tetapi gagal disimpan ke cloud.");
-        return;
+        return true;
       }
     }
 
@@ -638,26 +646,7 @@ export default function App() {
     showToast(
       `Rutinitas otomatis ditambahkan: ${morningCount} langkah pagi, ${eveningCount} langkah malam.`
     );
-  };
-
-  const handleAddSuggestedStep = (
-    stepName: string,
-    keyIngredient: string,
-    period: RoutinePeriod
-  ) => {
-    const step = suggestedRoutineStep(stepName, keyIngredient, period);
-    const alreadyExists = routines
-      .find((group) => group.id === period)
-      ?.steps.some(
-        (existing) =>
-          routineSuggestionKey(period, existing.stepLabel, existing.productName) ===
-          routineSuggestionKey(period, step.stepLabel, step.productName)
-      );
-    if (alreadyExists) {
-      showToast("Langkah ini sudah ada di rutinitas.");
-      return;
-    }
-    void handleAddStep(period, step);
+    return true;
   };
 
   // Loading state before Firebase resolves auth status
@@ -801,7 +790,6 @@ export default function App() {
             initialRecord={scanToView}
             onSaveScan={handleSaveScan}
             onAskDoctor={handleAskDoctorWithScan}
-            onAddSuggestedStep={handleAddSuggestedStep}
             onApplySuggestedRoutine={handleApplySuggestedRoutine}
             onBack={() => navigate("home")}
           />

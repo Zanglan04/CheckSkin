@@ -158,6 +158,7 @@ export interface RoutineStep {
   tintColor: string;
   bottleStyle: SkincareProduct["bottleStyle"];
   completedByDate: Record<string, boolean>;
+  source?: "ai" | "manual";
 }
 
 export interface RoutineGroup {

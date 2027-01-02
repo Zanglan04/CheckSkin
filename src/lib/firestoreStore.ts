@@ -244,15 +244,23 @@ export async function loadUserRoutines(uid: string): Promise<RoutineGroup[]> {
 
     stepsSnap.forEach((docSnap) => {
       const d = docSnap.data();
+      const productName = String(d.productName || "");
+      const stepLabel = String(d.stepLabel || "Langkah");
+      // Older AI recommendations did not store a source field.
+      const legacyAiSuggestion =
+        !d.source &&
+        productName.startsWith(`${stepLabel} (`) &&
+        productName.endsWith(")");
       const step: RoutineStep = {
         id: docSnap.id,
         productId: typeof d.productId === "string" ? d.productId : undefined,
-        productName: String(d.productName || ""),
+        productName,
         brand: typeof d.brand === "string" ? d.brand : undefined,
-        stepLabel: String(d.stepLabel || "Langkah"),
+        stepLabel,
         tintColor: String(d.tintColor || "#F4F4F5"),
         bottleStyle: d.bottleStyle || "tube",
         completedByDate: completedByStep[docSnap.id] || {},
+        source: d.source === "ai" || legacyAiSuggestion ? "ai" : "manual",
       };
       if (d.period === "evening") {
         eveningSteps.push(step);
@@ -296,6 +304,7 @@ export async function addUserRoutineStep(
       stepLabel: clampStr(step.stepLabel, 60),
       tintColor: clampStr(step.tintColor, 20),
       bottleStyle: step.bottleStyle,
+      source: step.source ?? "manual",
       createdAt: serverTimestamp(),
     };
     if (step.productId) payload.productId = clampStr(step.productId, 100);

@@ -79,6 +79,7 @@ service cloud.firestore {
         && data.ownerId == request.auth.uid
         && data.period is string
         && (data.period == 'morning' || data.period == 'evening')
+        && (!('source' in data) || (data.source is string && data.source in ['ai', 'manual']))
         && (!('productId' in data) || (data.productId is string && data.productId.size() <= 100))
         && data.productName is string
         && data.productName.size() >= 1
@@ -172,7 +173,7 @@ service cloud.firestore {
         allow create: if isOwner(userId)
           && isValidId(stepId)
           && incoming().keys().hasAll(['ownerId', 'period', 'productName', 'stepLabel', 'tintColor', 'bottleStyle', 'createdAt'])
-          && incoming().keys().hasOnly(['ownerId', 'period', 'productId', 'productName', 'brand', 'stepLabel', 'tintColor', 'bottleStyle', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'period', 'productId', 'productName', 'brand', 'stepLabel', 'tintColor', 'bottleStyle', 'source', 'createdAt'])
           && isValidRoutineStep(incoming(), userId)
           && incoming().createdAt == request.time
           && parentUserExists(userId);

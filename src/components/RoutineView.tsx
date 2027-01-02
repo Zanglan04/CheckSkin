@@ -610,10 +610,19 @@ export function RoutineView({
                   <p className={`text-sm font-semibold leading-snug ${checked ? "text-zinc-400 line-through" : "text-zinc-900"}`}>
                     {step.productName}
                   </p>
-                  <p className="text-xs text-zinc-500">
-                    {step.stepLabel}
-                    {step.brand ? ` · ${step.brand}` : ""}
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-zinc-500">
+                      {step.stepLabel}
+                      {step.brand ? ` · ${step.brand}` : ""}
+                    </p>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        step.source === "ai" ? "bg-violet-100 text-violet-700" : "bg-zinc-100 text-zinc-600"
+                      }`}
+                    >
+                      {step.source === "ai" ? "Rekomendasi AI" : "Manual"}
+                    </span>
+                  </div>
                 </div>
               </div>
             );
@@ -903,6 +912,13 @@ export function RoutineView({
                       <p className="text-xs text-zinc-500">
                         {group.id === "morning" ? "Pagi" : "Malam"} · {step.stepLabel}
                       </p>
+                      <span
+                        className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          step.source === "ai" ? "bg-violet-100 text-violet-700" : "bg-zinc-100 text-zinc-600"
+                        }`}
+                      >
+                        {step.source === "ai" ? "Rekomendasi AI" : "Manual"}
+                      </span>
                     </div>
                   </div>
                 </button>
