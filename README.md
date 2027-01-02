@@ -2,6 +2,8 @@
 
 Aplikasi web analisis kulit wajah, rutinitas skincare, cek bahan produk, dan konsultasi AI.
 
+Setelah analisis wajah, CheckSkin otomatis menambahkan rekomendasi rutinitas pagi dan malam ke halaman Rutinitas tanpa menghapus langkah yang sudah ada.
+
 Konsultasi video-suara Live memerlukan izin kamera dan mikrofon; audio/video dikirim ke Gemini selama panggilan. CheckSkin tidak merekam panggilan.
 
 ## Menjalankan Lokal

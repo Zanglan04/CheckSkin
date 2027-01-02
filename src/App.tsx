@@ -43,6 +43,7 @@ import type {
   RoutineGroup,
   RoutineStep,
   SavedScanRecord,
+  SkinAnalysisResult,
 } from "./types";
 import { CheckSkinLogo } from "./components/BrandMark";
 import { AuthGateView } from "./components/AuthGateView";
@@ -71,6 +72,40 @@ function emptyRoutines(): RoutineGroup[] {
       steps: [],
     },
   ];
+}
+
+type RoutinePeriod = "morning" | "evening";
+
+function suggestedRoutineStep(
+  stepName: string,
+  keyIngredient: string,
+  period: RoutinePeriod
+): Omit<RoutineStep, "id" | "completedByDate"> {
+  const lower = stepName.toLowerCase();
+  const bottleStyle: RoutineStep["bottleStyle"] = lower.includes("sunscreen")
+    ? "milk"
+    : lower.includes("serum")
+      ? "dropper"
+      : lower.includes("pelembap") || lower.includes("moisturizer")
+        ? "jar"
+        : lower.includes("toner")
+          ? "pump"
+          : "tube";
+
+  return {
+    productName: `${stepName} (${keyIngredient})`,
+    stepLabel: stepName,
+    tintColor: period === "morning" ? "#FEF3C7" : "#EDE9FE",
+    bottleStyle,
+  };
+}
+
+function routineSuggestionKey(
+  period: RoutinePeriod,
+  stepLabel: string,
+  productName: string
+): string {
+  return `${period}|${stepLabel.trim().toLowerCase()}|${productName.trim().toLowerCase()}`;
 }
 
 function getFirebaseAuthErrorCode(error: unknown): string {
@@ -539,28 +574,90 @@ export default function App() {
     }
   };
 
+  const handleApplySuggestedRoutine = async (
+    suggestion: SkinAnalysisResult["suggestedRoutine"]
+  ) => {
+    const existingKeys = new Set<string>();
+    routines.forEach((group) => {
+      group.steps.forEach((step) => {
+        existingKeys.add(routineSuggestionKey(group.id, step.stepLabel, step.productName));
+      });
+    });
+
+    const additions: Array<{ period: RoutinePeriod; step: RoutineStep }> = [];
+    const addSuggestions = (
+      period: RoutinePeriod,
+      items: SkinAnalysisResult["suggestedRoutine"]["morning"]
+    ) => {
+      items.forEach((item) => {
+        const stepDetails = suggestedRoutineStep(item.step, item.keyIngredient, period);
+        const key = routineSuggestionKey(period, stepDetails.stepLabel, stepDetails.productName);
+        if (existingKeys.has(key)) return;
+        existingKeys.add(key);
+        additions.push({
+          period,
+          step: {
+            ...stepDetails,
+            id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            completedByDate: {},
+          },
+        });
+      });
+    };
+    addSuggestions("morning", suggestion.morning);
+    addSuggestions("evening", suggestion.evening);
+
+    if (additions.length === 0) {
+      showToast("Rekomendasi scan ini sudah ada di rutinitas Anda.");
+      return;
+    }
+
+    setRoutines((prev) =>
+      prev.map((group) => {
+        const newSteps = additions
+          .filter((addition) => addition.period === group.id)
+          .map((addition) => addition.step);
+        return newSteps.length ? { ...group, steps: [...group.steps, ...newSteps] } : group;
+      })
+    );
+
+    if (authUser) {
+      try {
+        await Promise.all(
+          additions.map(({ period, step }) => addUserRoutineStep(authUser.uid, period, step))
+        );
+      } catch (err) {
+        console.error("Failed saving AI-generated routine:", err);
+        showToast("Rutinitas ditambahkan sementara, tetapi gagal disimpan ke cloud.");
+        return;
+      }
+    }
+
+    const morningCount = additions.filter((addition) => addition.period === "morning").length;
+    const eveningCount = additions.length - morningCount;
+    showToast(
+      `Rutinitas otomatis ditambahkan: ${morningCount} langkah pagi, ${eveningCount} langkah malam.`
+    );
+  };
+
   const handleAddSuggestedStep = (
     stepName: string,
     keyIngredient: string,
-    period: "morning" | "evening"
+    period: RoutinePeriod
   ) => {
-    const lower = stepName.toLowerCase();
-    const bottleStyle: RoutineStep["bottleStyle"] = lower.includes("sunscreen")
-      ? "milk"
-      : lower.includes("serum")
-        ? "dropper"
-        : lower.includes("pelembap") || lower.includes("moisturizer")
-          ? "jar"
-          : lower.includes("toner")
-            ? "pump"
-            : "tube";
-
-    handleAddStep(period, {
-      productName: `${stepName} (${keyIngredient})`,
-      stepLabel: stepName,
-      tintColor: period === "morning" ? "#FEF3C7" : "#EDE9FE",
-      bottleStyle,
-    });
+    const step = suggestedRoutineStep(stepName, keyIngredient, period);
+    const alreadyExists = routines
+      .find((group) => group.id === period)
+      ?.steps.some(
+        (existing) =>
+          routineSuggestionKey(period, existing.stepLabel, existing.productName) ===
+          routineSuggestionKey(period, step.stepLabel, step.productName)
+      );
+    if (alreadyExists) {
+      showToast("Langkah ini sudah ada di rutinitas.");
+      return;
+    }
+    void handleAddStep(period, step);
   };
 
   // Loading state before Firebase resolves auth status
@@ -705,6 +802,7 @@ export default function App() {
             onSaveScan={handleSaveScan}
             onAskDoctor={handleAskDoctorWithScan}
             onAddSuggestedStep={handleAddSuggestedStep}
+            onApplySuggestedRoutine={handleApplySuggestedRoutine}
             onBack={() => navigate("home")}
           />
         )}

@@ -44,6 +44,7 @@ interface FaceScannerViewProps {
   onSaveScan: (record: SavedScanRecord) => void;
   onAskDoctor: (record: SavedScanRecord) => void;
   onAddSuggestedStep: (stepName: string, keyIngredient: string, period: "morning" | "evening") => void;
+  onApplySuggestedRoutine: (routine: SkinAnalysisResult["suggestedRoutine"]) => void;
   onBack: () => void;
 }
 
@@ -153,6 +154,7 @@ export function FaceScannerView({
   onSaveScan,
   onAskDoctor,
   onAddSuggestedStep,
+  onApplySuggestedRoutine,
   onBack,
 }: FaceScannerViewProps) {
   const [mode, setMode] = useState<"camera" | "upload">("camera");
@@ -313,6 +315,7 @@ export function FaceScannerView({
     setSelectedZone(null);
     setSelectedSpotIdx(null);
     setSavedRecordId(null);
+    setAddedRoutineKeys(new Set());
 
     const images: Array<{ angle: string; imageBase64: string; mimeType: string }> = [
       { angle: "Depan", imageBase64: front.dataUrl, mimeType: front.mimeType },
@@ -350,6 +353,13 @@ export function FaceScannerView({
 
       const result = payload.analysis as SkinAnalysisResult;
       setAnalysis(result);
+      onApplySuggestedRoutine(result.suggestedRoutine);
+      setAddedRoutineKeys(
+        new Set([
+          ...result.suggestedRoutine.morning.map((step) => `m-${step.step}`),
+          ...result.suggestedRoutine.evening.map((step) => `e-${step.step}`),
+        ])
+      );
       if (result.zoneAnalysis?.length) {
         const firstVisible = result.zoneAnalysis.find((z) => z.visible) || result.zoneAnalysis[0];
         setSelectedZone(firstVisible);
@@ -573,6 +583,11 @@ export function FaceScannerView({
               <h3 className="text-base font-semibold text-zinc-900">
                 Rekomendasi Rutinitas
               </h3>
+              {addedRoutineKeys.size > 0 && (
+                <p className="text-xs text-emerald-700">
+                  Rekomendasi ini otomatis ditambahkan ke halaman Rutinitas dan dapat Anda ubah.
+                </p>
+              )}
 
               <div className="space-y-2.5">
                 <p className="text-xs font-semibold text-amber-700">Pagi Hari</p>
