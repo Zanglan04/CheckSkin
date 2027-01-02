@@ -30,8 +30,26 @@ function getStartupError(error: unknown): string {
   return error instanceof Error ? error.message : "Gagal membuka konsultasi video.";
 }
 
+async function waitForVideoFrame(video: HTMLVideoElement): Promise<void> {
+  if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0) return;
+
+  await new Promise<void>((resolve, reject) => {
+    const onLoaded = () => {
+      window.clearTimeout(timeoutId);
+      resolve();
+    };
+    const timeoutId = window.setTimeout(() => {
+      video.removeEventListener("loadeddata", onLoaded);
+      reject(new Error("Kamera tidak mengirim gambar. Periksa izin dan koneksi perangkat."));
+    }, 5000);
+    video.addEventListener("loadeddata", onLoaded, { once: true });
+  });
+}
+
 export function LiveConsultationModal({ latestScan, userName, onClose }: LiveConsultationModalProps) {
   const streamRef = useRef<MediaStream | null>(null);
+  const outgoingVideoTrackRef = useRef<MediaStreamTrack | null>(null);
+  const frameIntervalRef = useRef<number | null>(null);
   const sessionRef = useRef<InteractionWebRTCConnection | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -44,6 +62,15 @@ export function LiveConsultationModal({ latestScan, userName, onClose }: LiveCon
   const [outputTranscript, setOutputTranscript] = useState("");
   const scanSummary = buildScanSummary(latestScan);
 
+  const stopOutgoingVideo = () => {
+    if (frameIntervalRef.current !== null) {
+      window.clearInterval(frameIntervalRef.current);
+      frameIntervalRef.current = null;
+    }
+    outgoingVideoTrackRef.current?.stop();
+    outgoingVideoTrackRef.current = null;
+  };
+
   const cleanup = () => {
     intentionalCloseRef.current = true;
     const session = sessionRef.current;
@@ -54,6 +81,7 @@ export function LiveConsultationModal({ latestScan, userName, onClose }: LiveCon
       });
     }
 
+    stopOutgoingVideo();
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -71,19 +99,40 @@ export function LiveConsultationModal({ latestScan, userName, onClose }: LiveCon
 
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-          video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 1, max: 1 } },
+          video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30, max: 30 } },
         });
         if (cancelled) {
           stream.getTracks().forEach((track) => track.stop());
           return;
         }
         streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play().catch((playError: unknown) => {
-            console.warn("[Gemini Live] Preview kamera tidak dapat diputar:", playError);
-          });
+        const preview = videoRef.current;
+        if (!preview) throw new Error("Pratinjau kamera tidak tersedia.");
+        preview.srcObject = stream;
+        await preview.play();
+        await waitForVideoFrame(preview);
+        if (cancelled) return;
+
+        const canvas = document.createElement("canvas");
+        canvas.width = 640;
+        canvas.height = 360;
+        const context = canvas.getContext("2d");
+        if (!context || typeof canvas.captureStream !== "function") {
+          throw new Error("Browser tidak mendukung pengiriman video Live.");
         }
+        // Keep the local preview smooth while limiting Gemini's video input to 1 FPS.
+        const drawFrame = () => {
+          if (preview.videoWidth > 0 && preview.videoHeight > 0) {
+            context.drawImage(preview, 0, 0, canvas.width, canvas.height);
+          }
+        };
+        drawFrame();
+        const lowRateVideoStream = canvas.captureStream(1);
+        const outgoingVideoTrack = lowRateVideoStream.getVideoTracks()[0];
+        if (!outgoingVideoTrack) throw new Error("Video kamera tidak dapat disiapkan untuk Gemini.");
+        outgoingVideoTrackRef.current = outgoingVideoTrack;
+        frameIntervalRef.current = window.setInterval(drawFrame, 1000);
+        const outgoingStream = new MediaStream([...stream.getAudioTracks(), outgoingVideoTrack]);
 
         const tokenResponse = await fetch("/api/live-token", {
           method: "POST",
@@ -98,7 +147,7 @@ export function LiveConsultationModal({ latestScan, userName, onClose }: LiveCon
 
         const ai = new GoogleGenAI({ apiKey: tokenPayload.token, apiVersion: "v1beta" });
         const transport = new InteractionWebRTCTransport({
-          mediaStream: stream,
+          mediaStream: outgoingStream,
           audioElement: audioRef.current,
         });
         const session = await ai.interactions.connect(tokenPayload.interactionId, {
@@ -154,6 +203,7 @@ export function LiveConsultationModal({ latestScan, userName, onClose }: LiveCon
           console.error("[Gemini Live] Gagal memulai konsultasi:", startupError);
           setError(getStartupError(startupError));
           setStatus("Konsultasi tidak dapat dimulai");
+          stopOutgoingVideo();
           streamRef.current?.getTracks().forEach((track) => track.stop());
           streamRef.current = null;
           if (videoRef.current) videoRef.current.srcObject = null;
