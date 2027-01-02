@@ -71,6 +71,41 @@ function emptyRoutines(): RoutineGroup[] {
   ];
 }
 
+function getFirebaseAuthErrorCode(error: unknown): string {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
+  ) {
+    return error.code;
+  }
+  return "";
+}
+
+function getGoogleSignInErrorMessage(code: string): string {
+  switch (code) {
+    case "auth/unauthorized-domain":
+      return "Domain situs belum diizinkan. Tambahkan domain Vercel di Firebase Authentication > Settings > Authorized domains.";
+    case "auth/operation-not-allowed":
+      return "Login Google belum aktif di Firebase Authentication > Sign-in method.";
+    case "auth/popup-blocked":
+      return "Popup Google diblokir browser. Izinkan popup untuk situs ini lalu coba lagi.";
+    case "auth/invalid-api-key":
+      return "Konfigurasi Firebase tidak valid. Periksa API key aplikasi Firebase.";
+    case "auth/invalid-oauth-client-id":
+      return "Konfigurasi OAuth Google tidak valid. Periksa konfigurasi provider Google di Firebase.";
+    case "auth/network-request-failed":
+      return "Koneksi ke Firebase terputus. Periksa koneksi internet lalu coba lagi.";
+    case "auth/account-exists-with-different-credential":
+      return "Email ini sudah terdaftar dengan metode login lain.";
+    default:
+      return code
+        ? `Login Google gagal (kode Firebase: ${code}).`
+        : "Login Google gagal. Periksa konfigurasi Firebase dan coba lagi.";
+  }
+}
+
 export default function App() {
   const liveNow = useLiveNow();
   const todayKey = liveNow.todayKey;
@@ -183,13 +218,11 @@ export default function App() {
       setIsGuest(false);
       setView("home");
     } catch (err: unknown) {
-      const code = (err as { code?: string })?.code || "";
+      const code = getFirebaseAuthErrorCode(err);
       if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
         // User simply dismissed popup
       } else {
-        setAuthError(
-          "Gagal masuk dengan Google. Pastikan pop-up browser tidak diblokir lalu coba lagi."
-        );
+        setAuthError(getGoogleSignInErrorMessage(code));
       }
     } finally {
       setAuthLoading(false);
